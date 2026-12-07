@@ -47,9 +47,9 @@ fluent_datasources:
     assets:
       dataframe:
         type: dataframe
-        id: dc2a3bfc-ac49-4c16-8904-059a5d134002
+        id: e41b65ed-2568-49f4-8c44-e68a21b00bb6
         batch_metadata: {}
         batch_definitions:
           full:
-            id: 75faa584-6af7-4bb2-97a8-ea558299dab1
+            id: 5e0d6273-8097-474d-a929-8d9944c074be
             partitioner:

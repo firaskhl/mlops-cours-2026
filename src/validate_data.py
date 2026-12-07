@@ -101,6 +101,16 @@ def build_expectations(cfg: DatasetConfig, ref: pd.DataFrame) -> list:
             description=f"Au plus {min(1.0, 2 * rate):.0%} de « {cfg.positive_class} »",
         )
     )
+    # 6. Unicité des demandes (mission M3) : un export rejoué ou une double ingestion
+    # duplique des lignes entières sans qu'aucune valeur sorte de son domaine
+    dup_rate = float(ref.duplicated(subset=cfg.columns).mean())
+    add(
+        E.ExpectCompoundColumnsToBeUnique(
+            column_list=list(cfg.columns),
+            mostly=round(max(0.0, 1 - dup_rate - 0.01), 3),
+            description="Pas de demandes dupliquées (lignes entières)",
+        )
+    )
     return expectations
 
 

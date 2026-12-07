@@ -16,6 +16,7 @@ Sorties : reports/drift.json, reports/drift.md (tableau) et reports/drift.html (
 import argparse
 import json
 import os
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -129,10 +130,11 @@ def markdown(rows: list, summary: dict) -> str:
 
 
 def safe_csv(path: str) -> str:
-    """N'accepte qu'un fichier CSV situé dans le dossier courant."""
-    base = os.path.realpath(os.getcwd())
+    """N'accepte qu'un CSV du dossier courant ou du dossier temporaire."""
     full = os.path.realpath(path)
-    if not full.startswith(base + os.sep) or not full.endswith(".csv"):
+    bases = (os.getcwd(), tempfile.gettempdir())
+    inside = any(full.startswith(os.path.realpath(b) + os.sep) for b in bases)
+    if not inside or not full.endswith(".csv"):
         raise SystemExit(f"Fichier refusé : {path}")
     return full
 

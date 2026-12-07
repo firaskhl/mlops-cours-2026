@@ -15,6 +15,7 @@ Sorties : reports/drift.json, reports/drift.md (tableau) et reports/drift.html (
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -127,6 +128,15 @@ def markdown(rows: list, summary: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def safe_csv(path: str) -> str:
+    """N'accepte qu'un fichier CSV situé dans le dossier courant."""
+    base = os.path.realpath(os.getcwd())
+    full = os.path.realpath(path)
+    if not full.startswith(base + os.sep) or not full.endswith(".csv"):
+        raise SystemExit(f"Fichier refusé : {path}")
+    return full
+
+
 def main() -> int:
     defaults = yaml.safe_load(Path("params.yaml").read_text(encoding="utf-8"))["drift"]
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -139,7 +149,8 @@ def main() -> int:
     args = parser.parse_args()
 
     cfg = load_config()
-    ref, cur = pd.read_csv(args.reference), pd.read_csv(args.current)
+    ref = pd.read_csv(safe_csv(args.reference))
+    cur = pd.read_csv(safe_csv(args.current))
     rows = detect(cfg, ref, cur, args.ks_alpha, args.psi_threshold)
     drifted = [r["column"] for r in rows if r["drift"]]
     share = len(drifted) / len(rows)

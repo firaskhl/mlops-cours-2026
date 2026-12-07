@@ -1812,7 +1812,7 @@ fusionnez, puis vous revenez sur `main` : `git switch main && git pull`.
 | `make airflow` : `dependency failed to start: container airflow-airflow-apiserver-1 is unhealthy` | L'API Airflow démarre trop lentement (VM chargée, Kubeflow qui tourne à côté, mémoire juste). | `cd infra/airflow && docker compose logs --tail=50 airflow-apiserver` pour voir l'erreur ; `free -h` ; relancer `make airflow` (l'override du cours laisse maintenant 5 min à l'API pour démarrer). |
 | Run Kubeflow qui dure plus d'une heure ; `uptime` très élevé ; `free -h` montre du swap utilisé | Airflow tourne en même temps que Kubeflow : la VM manque de mémoire, échange avec le disque (swap) et tout ralentit. | `(cd infra/airflow && docker compose down)` pendant les runs Kubeflow (encadré de l'étape 4) ; relancer Airflow seulement à l'étape 7. |
 | `TimeoutError: Run timeout` alors que le run finit en vert dans l'UI | Premier run lent : chaque nœud télécharge l'image du pipeline (environ 250 Mo) et l'image `kfp-launcher` ; si des nœuds sont passés `NotReady`, les pods attendent aussi. | `kubectl -n kubeflow get workflows` : si `Succeeded`, le pipeline est bon. Relancer `make pipeline-image` (il copie maintenant l'image dans les nœuds), puis relancer le run : le suivant est bien plus rapide. |
-| Nœuds `NotReady` par moments, pods Kubeflow qui redémarrent ; `uptime` affiche une charge très élevée (plus de 20) alors que `top` montre le CPU presque inactif | Le disque de la VM sature (premier déploiement de Kubeflow : une quinzaine d'images à décompresser), souvent aggravé par l'antivirus Windows qui analyse le disque de la VM. | Attendre que la charge (`uptime`, 1er chiffre) redescende sous 4 et que `kubectl get nodes` montre 3 nœuds `Ready`, puis relancer. Si cela revient : exclure le dossier `C:\Users\<vous>\VirtualBox VMs` de l'analyse Windows Defender. Conseil : lancer `make kfp` chez soi la veille du lab. |
+| Nœuds `NotReady` par moments, pods Kubeflow qui redémarrent ; `uptime` affiche une charge très élevée (plus de 20) alors que `top` montre le CPU presque inactif | Le disque de la VM sature (premier déploiement de Kubeflow : une quinzaine d'images à décompresser), souvent aggravé par l'antivirus Windows qui analyse le disque de la VM. | Attendre que la charge (`uptime`, 1er chiffre) redescende sous 4 et que `kubectl get nodes` montre 3 nœuds `Ready`, puis relancer. Si cela revient : vérifier que VirtualBox n'est pas en mode lent à cause d'Hyper-V (`Select-String -Path "$env:USERPROFILE\VirtualBox VMs\mlops-vm\Logs\VBox.log" -Pattern "fall back to NEM"` : une ligne = mode lent, voir l'annexe Troubleshooting du Lab 0) ; exclure le dossier `C:\Users\<vous>\VirtualBox VMs` de l'analyse Windows Defender. Conseil : lancer `make kfp` chez soi la veille du lab. |
 | Pod `train-model` en `Pending` (*Insufficient cpu*) | Une limit sans request vaut request : 2 CPU demandés. | Garder `set_cpu_request("500m")` ou baisser `set_cpu_limit`. |
 | Step `OOMKilled` | Limite mémoire trop basse pour votre dataset. | Augmenter le `set_memory_limit` du step (étape 6). |
 | `ModuleNotFoundError: No module named 'src'` (dans un pod) | Image construite sans `src/`, ou mauvais `PYTHONPATH`. | Vérifier le Dockerfile et `Dockerfile.dockerignore`, reconstruire avec un nouveau tag. |
@@ -1851,14 +1851,6 @@ fusionnez, puis vous revenez sur `main` : `git switch main && git pull`.
   [KFP — exécution locale](https://www.kubeflow.org/docs/components/pipelines/user-guides/core-functions/execute-kfp-pipelines-locally/),
   [Airflow — Docker Compose](https://airflow.apache.org/docs/apache-airflow/stable/howto/docker-compose/index.html),
   [KubernetesPodOperator](https://airflow.apache.org/docs/apache-airflow-providers-cncf-kubernetes/stable/operators.html).
-
-> [!NOTE]
-> **Prochaine étape**
-> Module 3 — Validation des données et des modèles. Vous remplacerez les contrôles simples de
-> `src/validate_data.py` par une suite Great Expectations (même interface, même gate dans le
-> pipeline), puis vous ajouterez une détection de drift et des tests du modèle (Evidently et
-> tests comportementaux) comme nouveaux steps de `scoring-pipeline`. Nouvelle étape = nouvelle
-> version de l'image.
 
 ## Vérification automatique
 

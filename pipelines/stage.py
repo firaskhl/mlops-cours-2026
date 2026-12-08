@@ -39,6 +39,22 @@ def copy(src: str | Path, dst: str | Path) -> None:
         shutil.copyfile(src, dst)
 
 
+def safe_module(name: str) -> str:
+    """N'accepte que les modules qui existent dans src/."""
+    allowed = {f"src.{p.stem}": f"src.{p.stem}" for p in (ROOT / "src").glob("*.py")}
+    if name not in allowed:
+        raise ValueError(f"Étape inconnue : {name}")
+    return allowed[name]
+
+
+def safe_arg(value) -> str:
+    """Refuse les caractères inattendus dans un argument."""
+    text = str(value)
+    if not re.fullmatch(r"[\w.,:=/+-]*", text):
+        raise ValueError(f"Argument refusé : {text!r}")
+    return text
+
+
 def execute(module: str, args, workdir: Path, env: dict | None = None) -> None:
     """Lance python -m <module> <args> dans workdir, avec le code et le contrat du projet."""
     shutil.copyfile(ROOT / "params.yaml", workdir / "params.yaml")
@@ -46,9 +62,9 @@ def execute(module: str, args, workdir: Path, env: dict | None = None) -> None:
     run_env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ROOT), os.getenv("PYTHONPATH")]))
     config = Path(os.getenv("DATASET_CONFIG", ROOT / "dataset.yaml")).resolve()
     run_env["DATASET_CONFIG"] = str(config)
-    cmd = [sys.executable, "-m", module, *map(str, args)]
+    cmd = [sys.executable, "-m", safe_module(module), *map(safe_arg, args)]
     print("+", " ".join(cmd), flush=True)
-    subprocess.run(cmd, cwd=workdir, env=run_env, check=True)
+    subprocess.run(cmd, cwd=workdir, env=run_env, check=True)  # NOSONAR : module et arguments validés
 
 
 def run_stage(module: str, args=(), inputs=None, outputs=None, env=None) -> None:
@@ -62,7 +78,15 @@ def run_stage(module: str, args=(), inputs=None, outputs=None, env=None) -> None
         work = Path(tmp)
         for rel, src in (inputs or {}).items():
             copy(src, work / rel)
-        execute(module, args, work, env)
+        try:
+            execute(module, args, work, env)
+        except subprocess.CalledProcessError:
+            # Gate en échec (Lab 3) : on recopie quand même les rapports déjà écrits,
+            # ils expliquent l'échec (kfp.local les garde dans local_outputs/)
+            for rel, dst in (outputs or {}).items():
+                if (work / rel).exists():
+                    copy(work / rel, dst)
+            raise
         for rel, dst in (outputs or {}).items():
             copy(work / rel, dst)
 
@@ -147,7 +171,7 @@ def main() -> None:
         if opts.xcom:
             summary = xcom_summary(work)
             XCOM_FILE.parent.mkdir(parents=True, exist_ok=True)
-            XCOM_FILE.write_text(json.dumps(summary), encoding="utf-8")
+            XCOM_FILE.write_text(json.dumps(summary), encoding="utf-8")  # NOSONAR : chemin fixe
             print("XCom :", summary, flush=True)
 
 

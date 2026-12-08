@@ -1,42 +1,41 @@
 # Rapport comparatif — Kubeflow Pipelines vs Airflow (Lab 2)
 
-**Binôme :** Ghofrane Khadhar · Nour Garali · **Date :** 18/11/2026 · **Machine :** VM Ubuntu 24.04 sous VMware (4 CPU, 12 Go RAM, cluster kind à 3 nœuds) ·
-**Dataset :** Statlog German Credit (`dataset.yaml`)
+**Binôme :** Nour Garali et Ghofrane Khadhar · **Date :** 23/11/2026 · **Machine :** 4 CPU, 12 Go de RAM alloués à la VM, Ubuntu 24.04 (VMware) · **Dataset :** german-credit
 
 ## 1. Contexte
 
-Nous avons migré le pipeline DVC du Lab 1 (credit scoring, 1000 lignes, 20 variables, cible good/bad) vers deux orchestrateurs : un pipeline Kubeflow Pipelines (`scoring-pipeline`) et un DAG Airflow (`scoring_dag`). Les deux comptent 6 steps : ingest, validate, prepare, train, evaluate, register. Chaque step est un pod du cluster kind qui exécute le même code du Lab 1 dans la même image `localhost:5001/scoring-pipeline:1.0.0`. MLflow trace les runs (`launched_by=kfp` ou `airflow`) et le Model Registry reçoit le modèle. Les trois orchestrateurs (DVC, KFP, Airflow) ont produit le même résultat : ROC AUC 0.809405.
+Nous avons migré le pipeline DVC du Lab 1 vers deux orchestrateurs : Kubeflow Pipelines (KFP 2.17) et Airflow 3.3. Le pipeline compte 6 steps : ingest, validate, prepare, train, evaluate et register. Il traite German Credit (1 000 demandes de crédit) et chaque step s'exécute dans un pod du cluster kind. Les deux outils utilisent la même image `localhost:5001/scoring-pipeline:1.0.0`, donc exactement le même code du Lab 1, ainsi que le même serveur MLflow. Chaque run y laisse une trace tagée `launched_by=kfp` ou `launched_by=airflow`, ce qui permet de comparer les deux dans la même expérience `scoring`.
 
 ## 2. Résultats quantitatifs
 
 | Mesure | KFP | Airflow |
 |---|---|---|
-| Installation de zéro (min) | non mesuré (réseau ~1 Mo/s) | non mesuré (plusieurs essais, coupures TLS) |
-| Temps jusqu'au premier run réussi (min) | non mesuré | non mesuré |
-| Durée d'un run complet (min) | non mesuré | environ 2,3 (23:11:31 à 23:13:53) |
-| Relance avec les mêmes paramètres | 3 steps sur 6 servis par le cache (train toujours ré-exécuté) | pas de cache natif : tout est ré-exécuté |
-| Hot-reload (min) | non mesuré | non mesuré |
-| Lignes de code propres à l'orchestrateur | 282 (components.py 193 + scoring_pipeline.py 89) | 70 (scoring_dag.py) |
-| Mémoire consommée par l'outil | non mesurée (cluster kind environ 2,4 Go, partagé avec MLflow et le stockage) | environ 1,96 Go (docker stats) |
+| Installation de zéro (min, estimation) | 17 | 5 |
+| Temps jusqu'au premier run réussi (min, estimation, hors écriture du code) | 24 | 8 |
+| Durée d'un run complet (min) | 6,6 (premier run, images à télécharger) | 3,1 |
+| Relance avec les mêmes paramètres (min) | 3,8 (3 steps sur 6 servis par le cache) | 3,1 (pas de cache) |
+| Hot-reload : modifier un step et voir le résultat (min, estimation) | 5 | 4 |
+| Lignes de code propres à l'orchestrateur | 282 | 70 |
+| Mémoire consommée par l'outil (Go, `docker stats`) | 4,8 (3 nœuds kind) | 1,8 (7 conteneurs) |
 
 ## 3. Analyse qualitative
 
 ### Developer experience
 
-KFP demande plus de code (composants typés, entrées et sorties déclarées) mais donne en échange des artefacts typés, un graphe lisible et un cache. Airflow est plus court : un DAG de 70 lignes dont les tasks lancent `pipelines.stage` via le KubernetesPodOperator. En contrepartie, Airflow ne transporte aucun fichier : chaque task recopie le dossier de travail depuis et vers S3, et seules de petites valeurs passent par XCom.
+KFP impose un cycle plus long : écrire les composants, compiler le YAML, l'uploader dans l'interface, puis créer un run. En échange, il fournit des artefacts typés (Dataset, Model, Metrics) et un cache automatique : lors du second run, seuls train, evaluate et register ont été relancés, ce qui a ramené la durée de 6,6 à 3,8 minutes. Airflow est plus direct : le DAG est un simple fichier Python, repris par le scheduler en une trentaine de secondes. En revanche, aucun fichier n'y circule entre les tasks : nous avons dû passer par un dossier de travail sur S3 et de petites valeurs en XCom. Le DAG est aussi quatre fois plus court (70 lignes contre 282).
 
 ### Scaling
 
-Dans les deux cas, un step est un pod avec des ressources déclarées (`set_memory_limit` côté KFP, `container_resources` côté Airflow). Côté KFP, nous avons ajouté retries, timeouts et contrôle du cache. Airflow est simple à lancer sur le poste, mais ses 7 conteneurs occupent environ 2 Go de RAM en permanence, alors que Kubeflow vit dans le cluster.
+Dans les deux cas, un step correspond à un pod avec ses ressources déclarées (`set_memory_limit` pour KFP, `container_resources` pour Airflow), et le parallélisme est natif. KFP est beaucoup plus lourd : 14 pods permanents, environ 4,8 Go de mémoire et 17 minutes d'installation, contre environ 1,8 Go et 5 minutes pour Airflow en Docker Compose. Sur notre VM de 12 Go, nous ne pouvions pas faire tourner les deux en même temps sans que tout ralentisse.
 
 ### Debugging
 
-Les deux outils affichent les logs d'un step dans leur UI. KFP rend le lineage visible en un clic (artefact, step, run, `kfp_run_id` dans MLflow). Avec Airflow, il faut parcourir le préfixe S3 du run et lire les logs. Pendant le lab, la plupart des incidents venaient du réseau (ImagePullBackOff, DNS, TLS handshake timeout) et non des orchestrateurs. Le rejeu local d'une task Airflow (`python -m pipelines.stage ... --workspace /tmp/ws`) s'est révélé très pratique.
+Les logs sont consultables par step ou par task dans les deux interfaces. Côté KFP, l'UI a affiché un bandeau rouge MLMD alors que les runs réussissaient : il a fallu vérifier l'état réel avec `kubectl get workflows` et la liste des pods. Le lineage est en revanche très bon : le tag `kfp_run_id` relie un modèle MLflow au run KFP qui l'a produit, et le md5 des données correspond à celui de `dvc.lock`. Côté Airflow, l'état de chaque task se lit d'un coup d'œil dans la vue Graph.
 
 ## 4. Recommandation
 
-Nous choisirions KFP pour des pipelines de ML où le lineage des artefacts, le cache et les entrées/sorties typées comptent, sur un cluster Kubernetes déjà disponible. Nous choisirions Airflow pour orchestrer des workflows variés (données, ETL, planification cron) dans une équipe qui dispose déjà d'Airflow, à condition d'accepter de gérer soi-même le passage des fichiers via S3.
+Nous choisirions KFP pour un projet centré sur le ML : plusieurs modèles, des expériences fréquentes, un besoin de traçabilité des artefacts et de cache, et une équipe qui dispose déjà d'un cluster Kubernetes. Nous choisirions Airflow pour des pipelines de données planifiés, qui relient plusieurs systèmes, dans une équipe qui connaît déjà l'outil et veut une installation légère. Pour notre mini-projet, KFP est le meilleur choix, car le lineage et le cache y sont directement utiles, à condition de disposer de la mémoire nécessaire.
 
 ## 5. Limites de la comparaison
 
-Nous avons travaillé sur un seul poste (VM 12 Go) avec un réseau lent et instable, ce qui fausse les temps d'installation et de premier run, d'où les mentions non mesuré. Les durées KFP n'ont pas été relevées et le hot-reload n'a pas été mesuré. KFP n'a pas été testé sur un cluster managé, ni Airflow avec le KubernetesExecutor. Le dataset est petit (1000 lignes) : cela ne dit rien du passage à l'échelle réel ni du parallélisme.
+Cette comparaison repose sur un seul dataset de 1 000 lignes, un seul poste et un seul run chronométré par outil. Nous n'avons pas testé KFP sur un vrai cluster cloud, ni Airflow avec le KubernetesExecutor : il tournait en Docker Compose. La mémoire de KFP inclut aussi MLflow et SeaweedFS du cours, qui tournent dans les mêmes nœuds kind. Les temps d'installation et de hot-reload sont des estimations. Les durées dépendent de l'état de la VM et ne reflètent pas un usage en production.
